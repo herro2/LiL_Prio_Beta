@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LiL Prio - AI Triage Master</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<header>
+    <nav class="navbar">
+        <div class="logo-container">
+            <img src="/static/LiL prio.png" class="logo-img">
+            <span class="logo-text">LiL Prio</span>
+        </div>
+        <ul class="nav-links">
+            <li><a href="#">Hem</a></li>
+            <li><a href="#">Vår strategi</a></li>
+            <li><a href="#">Grundare</a></li>
+        </ul>
+        <div class="cta"><a href="#" class="demo-btn">Logga ut</a></div>
+    </nav>
+</header>
+
+<main>
+    <div class="status-card">
+        <div class="header-text">LiL Prio Live AI-Analysis</div>
+        
+        <div id="emergency-alert" class="emergency-box hidden">
+            ⚠️ <span id="emergency-text">AKUT: Sök vård omedelbart!</span>
+        </div>
+
+        <div id="chat-container" class="chat-area">
+            <div class="msg ai-msg">
+                <div class="avatar">AI</div>
+                <div class="bubble">Välkommen till LiL Prio. Jag analyserar dina svar i realtid mot vår nuvarande kö. Beskriv dina symptom.</div>
+            </div>
+        </div>
+
+        <div id="ball-container" class="ball-wrapper hidden">
+            <div class="ball"></div>
+            <p class="pulse-text">Överläkaren analyserar...</p>
+        </div>
+
+        <div id="result-container" class="result-panel hidden">
+            <div class="result-grid">
+                <div>
+                    <span class="label">Din Prioritetsplats</span>
+                    <span id="queue-pos" class="value">-</span>
+                </div>
+                <div>
+                    <span class="label">Beräknad Väntetid</span>
+                    <span class="value"><span id="wait-time">-</span><small> min</small></span>
+                </div>
+            </div>
+            <button id="toggle-queue-btn" class="secondary-btn" style="width:100%; margin-top:10px;">Visa köns svårighetsgrad</button>
+            <div id="queue-details" class="queue-scroll-box hidden">
+                <ul class="mini-queue-list" id="simulated-patients"></ul>
+            </div>
+        </div>
+
+        <div class="input-wrapper">
+            <textarea id="symptom-input" placeholder="Skriv här..." rows="1"></textarea>
+            <button id="send-btn" onclick="handleSend()">➔</button>
+        </div>
+    </div>
+</main>
+
+<script>
+    const chatContainer = document.getElementById('chat-container');
+    const inputField = document.getElementById('symptom-input');
+    const ball = document.getElementById('ball-container');
+    const resultPanel = document.getElementById('result-container');
+    
+    // VIKTIGT: Denna sparar chatten så AI:n minns vad ni pratat om
+    let conversationHistory = ""; 
+
+    function addBubble(role, text) {
+        const div = document.createElement('div');
+        div.className = `msg ${role}-msg`;
+        div.innerHTML = `<div class="avatar">${role === 'ai' ? 'AI' : 'Du'}</div><div class="bubble">${text}</div>`;
+        chatContainer.appendChild(div);
+        chatContainer.scrollTop = chatContainer.scrollHeight;
+    }
+
+    async function handleSend() {
+        const text = inputField.value.trim();
+        if (!text) return;
+
+        // 1. Lokala gränssnittet
+        addBubble('user', text);
+        inputField.value = "";
+        ball.classList.remove('hidden');
+        
+        // Uppdatera historiken som skickas till Python
+        conversationHistory += `Patient: ${text}\n`;
+
+        try {
+            // 2. Anropa din Python API
+            const response = await fetch('/api/triage', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ history: conversationHistory })
+            });
+
+            const data = await response.json();
+            ball.classList.add('hidden');
+
+            if (data.state === "asking") {
+                // AI:n ställer en följdfråga
+                addBubble('ai', data.ai_message);
+                conversationHistory += `AI: ${data.ai_message}\n`;
+            } 
+            else if (data.state === "done") {
+                // AI:n är klar med bedömningen
+                addBubble('ai', data.ai_message);
+                
+                // Visa Akut-larm om Python säger så
+                if (data.action_required !== "vanta") {
+                    document.getElementById('emergency-alert').classList.remove('hidden');
+                    if (data.action_required === "ring_112") {
+                        document.getElementById('emergency-text').innerText = "LIVSFARA: Ring 112 omedelbart!";
+                    }
+                }
+
+                // Uppdatera resultattavlan
+                document.getElementById('queue-pos').innerText = data.position;
+                document.getElementById('wait-time').innerText = data.estimated_wait_minutes;
+                resultPanel.classList.remove('hidden');
+
+                // Lås inputen
+                inputField.disabled = true;
+                inputField.placeholder = "Bedömning klar.";
+            }
+
+        } catch (error) {
+            console.error("Fel vid anrop:", error);
+            ball.classList.add('hidden');
+            addBubble('ai', "Systemet har svårt att nå servern just nu.");
+        }
+    }
+
+    // ENTER-knapp för att skicka
+    inputField.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            handleSend();
+        }
+    });
+
+    document.getElementById('toggle-queue-btn').onclick = function() {
+        const q = document.getElementById('queue-details');
+        q.classList.toggle('hidden');
+        this.innerText = q.classList.contains('hidden') ? 'Visa köns svårighetsgrad' : 'Dölj kölista';
+    };
+</script>
+
+</body>
+</html>
